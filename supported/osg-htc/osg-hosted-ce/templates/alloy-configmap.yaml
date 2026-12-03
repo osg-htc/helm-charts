@@ -1,0 +1,63 @@
+{{ if .Values.AlloySidecar.Enabled }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: osg-hosted-ce-{{ .Values.Instance }}-alloy-config
+  labels:
+    app: {{ template "osg-hosted-ce.name" . }}
+    instance: {{ .Values.Instance }}
+    release: {{ .Release.Name }}
+    app.kubernetes.io/part-of: {{ .Chart.Name }}
+    app.kubernetes.io/instance: {{ .Release.Name }}
+data:
+  config.alloy: |+
+    // Static labels applied to every log entry.
+    local.labels = {
+      cluster   = "{{ .Values.AlloySidecar.ExtraLabels.cluster }}",
+      component = "{{ .Values.AlloySidecar.ExtraLabels.component }}",
+      instance  = "{{ .Values.Instance }}",
+      resource  = "{{ .Values.Topology.Resource }}",
+    }
+
+    // Scrape the CE log files.  When Persistence.LogVolume is enabled the
+    // main container writes to /var/log/condor-ce; otherwise we fall back to
+    // the Kubernetes pod log directory (requires the kubelet log directory to
+    // be mounted into the sidecar).
+    local.file_match "ce_logs" {
+      path_targets = [
+        {{ $first := true }}
+        {{ range .Values.AlloySidecar.ScrapePaths }}
+        {{ if not $first }},{{ end }}
+        { __path__ = "{{ . }}", job = "osg-hosted-ce", instance = "{{ $.Values.Instance }}", resource = "{{ $.Values.Topology.Resource }}" }
+        {{ $first = false }}
+        {{ end }}
+      ]
+    }
+
+    loki.source.file "ce_logs" {
+      targets       = local.file_match.ce_logs.targets
+      forward_to    = [loki.process.ce_logs.receiver]
+      tail_from_end = true
+    }
+
+    loki.process "ce_logs" {
+      stage.static_labels {
+        values = local.labels
+      }
+      forward_to = [loki.write.default.receiver]
+    }
+
+    loki.write "default" {
+      endpoint {
+        name          = "loki-osg"
+        url           = "{{ .Values.AlloySidecar.Endpoint }}"
+        tenant_id     = "{{ .Values.AlloySidecar.TenantID }}"
+        {{ if .Values.AlloySidecar.PasswordSecret }}
+        basic_auth {
+          username      = "{{ .Values.AlloySidecar.Username }}"
+          password_file = "/etc/alloy/password"
+        }
+        {{ end }}
+      }
+    }
+{{ end }}

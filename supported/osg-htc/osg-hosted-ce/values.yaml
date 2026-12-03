@@ -230,6 +230,39 @@ Debug:
   # (default: false)
   ContinueOnError: false
 
+# Optional Grafana Alloy sidecar to ship CE logs to a Loki endpoint.
+# Disabled by default.  When Enabled, Persistence.LogVolume must also be set
+# so the main container writes logs to /var/log/condor-ce; the sidecar mounts
+# the same volume and tails those files.
+AlloySidecar:
+  Enabled: false
+  # Container image to use for the Alloy sidecar
+  Image: docker.io/grafana/alloy:v1.7.1
+  # Name of a Secret in the release namespace containing a 'password' key.
+  PasswordSecret: null
+  # Loki push endpoint, including the /loki/api/v1/push path.
+  Endpoint: "https://loki-osg.nrp-nautilus.io/loki/api/v1/push"
+  # Basic-auth username.  Must match a user configured in the Loki gateway htpasswd.
+  Username: hosted-ce
+  # Tenant ID passed as X-Scope-OrgID.  The design doc uses 'osg'.
+  TenantID: osg
+  # Extra labels added to every log entry.
+  ExtraLabels:
+    cluster: tiger
+    component: hosted-ce
+  # Log files for Alloy to tail.  The default assumes Persistence.LogVolume
+  # is mounted at /var/log/condor-ce in the main container.
+  ScrapePaths:
+    - /var/log/condor-ce/**/*.log
+  # CPU/memory requests and limits for the sidecar.
+  Resources:
+    requests:
+      cpu: 50m
+      memory: 64Mi
+    limits:
+      cpu: 200m
+      memory: 256Mi
+
 # FOR DEVELOPMENT PURPOSES ONLY!
 # Setting 'Enabled: true' below does the following:
 # - Configures the CE as an ITB host
