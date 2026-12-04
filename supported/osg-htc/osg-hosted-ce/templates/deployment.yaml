@@ -309,9 +309,12 @@ spec:
           - name: alloy-config
             mountPath: /etc/alloy
           {{ if .Values.AlloySidecar.PasswordSecret }}
+          # Mounted outside /etc/alloy: that path is owned by the alloy-config
+          # ConfigMap volume, and binding a subPath file inside another volume
+          # mount fails at container init with "not a directory".
           - name: alloy-loki-password
-            mountPath: /etc/alloy/password
-            subPath: password
+            mountPath: /etc/alloy-secrets
+            readOnly: true
           {{ end }}
           {{ if .Values.Persistence.LogVolume }}
           - name: log-volume

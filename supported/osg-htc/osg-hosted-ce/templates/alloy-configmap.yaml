@@ -55,7 +55,7 @@ data:
         {{ if .Values.AlloySidecar.PasswordSecret }}
         basic_auth {
           username      = "{{ .Values.AlloySidecar.Username }}"
-          password_file = "/etc/alloy/password"
+          password_file = "/etc/alloy-secrets/password"
         }
         {{ end }}
       }
