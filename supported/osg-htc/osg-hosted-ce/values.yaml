@@ -252,7 +252,14 @@ AlloySidecar:
     component: hosted-ce
   # Log files for Alloy to tail.  The default assumes Persistence.LogVolume
   # is mounted at /var/log/condor-ce in the main container.
+  #
+  # HTCondor names its daemon logs without an extension, so the '*Log'
+  # pattern is what picks up the logs written while the CE is running:
+  # SchedLog, MasterLog, CollectorLog, JobRouterLog, SharedPortLog, ProcLog,
+  # ToolLog, AuditLog and AuditPayloadLog.  The '**/*.log' pattern covers
+  # KernelTuning.log and the dated gratia accounting logs.
   ScrapePaths:
+    - /var/log/condor-ce/*Log
     - /var/log/condor-ce/**/*.log
   # CPU/memory requests and limits for the sidecar.
   Resources:
