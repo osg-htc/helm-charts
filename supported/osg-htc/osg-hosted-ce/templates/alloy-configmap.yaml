@@ -11,26 +11,19 @@ metadata:
     app.kubernetes.io/instance: {{ .Release.Name }}
 data:
   config.alloy: |+
-    // Static labels applied to every log entry.
-    local.labels = {
-      cluster   = "{{ .Values.AlloySidecar.ExtraLabels.cluster }}",
-      component = "{{ .Values.AlloySidecar.ExtraLabels.component }}",
-      instance  = "{{ .Values.Instance }}",
-      resource  = "{{ .Values.Topology.Resource }}",
-    }
-
     // Scrape the CE log files.  When Persistence.LogVolume is enabled the
     // main container writes to /var/log/condor-ce; otherwise we fall back to
     // the Kubernetes pod log directory (requires the kubelet log directory to
     // be mounted into the sidecar).
+    //
+    // Every element carries a trailing comma: Alloy terminates expressions at
+    // the newline, so a multi-line list whose closing bracket sits on its own
+    // line needs one after the final element too.
     local.file_match "ce_logs" {
       path_targets = [
-        {{ $first := true }}
-        {{ range .Values.AlloySidecar.ScrapePaths }}
-        {{ if not $first }},{{ end }}
-        { __path__ = "{{ . }}", job = "osg-hosted-ce", instance = "{{ $.Values.Instance }}", resource = "{{ $.Values.Topology.Resource }}" }
-        {{ $first = false }}
-        {{ end }}
+      {{- range .Values.AlloySidecar.ScrapePaths }}
+        { __path__ = "{{ . }}", job = "osg-hosted-ce", instance = "{{ $.Values.Instance }}", resource = "{{ $.Values.Topology.Resource }}" },
+      {{- end }}
       ]
     }
 
@@ -40,9 +33,18 @@ data:
       tail_from_end = true
     }
 
+    // Static labels applied to every log entry.  Alloy has no top-level
+    // variable binding, so the label set is written inline here rather than
+    // defined once and referenced.
     loki.process "ce_logs" {
       stage.static_labels {
-        values = local.labels
+        values = {
+        {{- range $key, $value := .Values.AlloySidecar.ExtraLabels }}
+          "{{ $key }}" = "{{ $value }}",
+        {{- end }}
+          "instance" = "{{ .Values.Instance }}",
+          "resource" = "{{ .Values.Topology.Resource }}",
+        }
       }
       forward_to = [loki.write.default.receiver]
     }
