@@ -1,0 +1,7 @@
+{{- if and .Values.AlloySidecar.Enabled .Values.AlloySidecar.ScrapePaths }}
+
+WARNING: AlloySidecar.ScrapePaths is deprecated and ignored.  The sidecar now
+ships the HTCondor-CE daemon logs, GridmanagerLog, gratia, KernelTuning,
+fetch-crl and WN client updater logs by default.  Put any additional paths in
+AlloySidecar.ExtraScrapePaths and remove ScrapePaths from your values.
+{{- end }}

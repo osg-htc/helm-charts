@@ -1,0 +1,58 @@
+{{- if and .Values.AlloySidecar.Enabled .Values.AlloySidecar.JobAds.Enabled }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: osg-hosted-ce-{{ .Values.Instance }}-jobads
+  labels:
+    app: {{ template "osg-hosted-ce.name" . }}
+    instance: {{ .Values.Instance }}
+    release: {{ .Release.Name }}
+    app.kubernetes.io/part-of: {{ .Chart.Name }}
+    app.kubernetes.io/instance: {{ .Release.Name }}
+data:
+  cron: |
+    SHELL=/bin/bash
+    PATH=/usr/local/bin:/usr/sbin:/usr/bin:/bin
+    {{ .Values.AlloySidecar.JobAds.Schedule }} root /usr/local/bin/ce-jobads-export >/dev/null 2>&1
+  ce-jobads-export: |
+    #!/bin/bash
+    # Export CE job ads as JSON lines for the Alloy sidecar (logtype="jobads").
+    #   queue.jsonl    queued jobs whose status changed since the previous run
+    #                  (new, started, held, released), replaced on every run
+    #   history.jsonl  jobs that left the queue since the previous run, appended
+    # Only changes are exported, so volume follows job turnover, not queue size.
+    # Only the attributes in AlloySidecar.JobAds.Attributes are exported.
+    set -u -o pipefail
+    out=/var/log/condor-ce/jobads
+    mkdir -p "$out"
+    attrs="{{ join "," .Values.AlloySidecar.JobAds.Attributes }}"
+    now=$(date +%s)
+    since=$(cat "$out/.last-run" 2>/dev/null || echo $((now - 3600)))
+    changed="EnteredCurrentStatus > $since && EnteredCurrentStatus <= $now"
+    ok=1
+
+    to_jsonl() {
+      python3 -I -c '
+    import json, sys
+    source, now = sys.argv[1], int(sys.argv[2])
+    text = sys.stdin.read().strip()
+    for ad in (json.loads(text) if text else []):
+        ad["Source"] = source
+        ad["SnapshotTime"] = now
+        print(json.dumps(ad, separators=(",", ":"), sort_keys=True))
+    ' "$1" "$now"
+    }
+
+    condor_ce_q -allusers -json -attributes "$attrs" -constraint "$changed" \
+      | to_jsonl queue > "$out/queue.jsonl.tmp" \
+      && mv -f "$out/queue.jsonl.tmp" "$out/queue.jsonl" || ok=0
+
+    # Keep history.jsonl bounded; Alloy detects the truncation and starts over.
+    [[ $(stat -c %s "$out/history.jsonl" 2>/dev/null || echo 0) -gt 50000000 ]] && : > "$out/history.jsonl"
+    condor_ce_history -json -attributes "$attrs" -constraint "$changed" \
+      | to_jsonl history >> "$out/history.jsonl" || ok=0
+
+    # Advance the window only when both queries worked, so a failed run is
+    # retried next time instead of leaving a hole.
+    (( ok )) && echo "$now" > "$out/.last-run"
+{{- end }}

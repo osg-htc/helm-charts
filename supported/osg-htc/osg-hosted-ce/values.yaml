@@ -231,9 +231,21 @@ Debug:
   ContinueOnError: false
 
 # Optional Grafana Alloy sidecar to ship CE logs to a Loki endpoint.
-# Disabled by default.  When Enabled, Persistence.LogVolume must also be set
-# so the main container writes logs to /var/log/condor-ce; the sidecar mounts
-# the same volume and tails those files.
+# Disabled by default.  Requires Persistence.LogVolume: the CE writes its logs
+# to that PVC at /var/log/condor-ce and the sidecar tails them from there.
+# Rendering fails if the sidecar is enabled without a LogVolume.
+#
+# Files shipped (built in, not overridable):
+#   - HTCondor-CE daemon logs: /var/log/condor-ce/*Log
+#     (SchedLog, MasterLog, CollectorLog, JobRouterLog, SharedPortLog, ProcLog,
+#      ToolLog, AuditLog, AuditPayloadLog)
+#   - GridmanagerLog.<user> (blahp/SSH submission to the remote batch system)
+#   - gratia/<date>.log
+#   - KernelTuning.log, fetch-crl, and the worker-node client updater logs
+#     (/var/log/condor-ce/<Topology.Resource>-<remote user>)
+#   - jobads/*.jsonl when JobAds.Enabled
+# Rotated copies (SchedLog.<timestamp>, GridmanagerLog.<user>.old, ...) are
+# skipped so nothing is shipped twice.
 AlloySidecar:
   Enabled: false
   # Container image to use for the Alloy sidecar
@@ -250,37 +262,105 @@ AlloySidecar:
   ExtraLabels:
     cluster: tiger
     component: hosted-ce
-  # Severity label applied to every line before the rules below run, so that
-  # no line is ever left without a 'level'.
+  # Additional files to tail, ADDED to the built-in set above.  Do not repeat
+  # built-in paths here: a file matched twice is shipped twice.
+  ExtraScrapePaths: []
+  # DEPRECATED: ignored since 4.21.0 (it used to replace the built-in paths,
+  # which silently dropped the daemon logs on CEs that still had the old
+  # '**/*.log' value).  Use ExtraScrapePaths for anything extra.
+  ScrapePaths: null
+  # Where Alloy records how far it has read each file.
+  #   LogVolume: a '.alloy' directory on the LogVolume PVC (mounted read-write
+  #              at /var/lib/alloy via subPath).  Survives pod restarts, so a
+  #              restart resumes where it stopped instead of skipping ahead.
+  #              condor_preen only deletes LOG files named in INVALID_LOG_FILES,
+  #              so it leaves this directory alone.
+  #              Files created while the CE runs (the daily gratia log,
+  #              GridmanagerLog.<user>, job-ad snapshots, ...) are read from
+  #              their first line.  On the first start with this setting those
+  #              files are read once in full (gratia: only files modified in the
+  #              last 25h), so some lines already shipped may appear twice.
+  #   Container: /tmp/alloy inside the container (the pre-4.21 behaviour).
+  #              Every file with no saved position, including files created
+  #              after Alloy started, is tailed from its end: lines written while
+  #              the sidecar is down, and the first lines of each new file
+  #              (for example the first gratia run of each day), are lost.
+  # The HTCondor daemon logs (*Log) are always tailed from the end when no
+  # position is saved, so the first start does not re-send their history.
+  Positions: LogVolume
+  # Run Alloy as a Kubernetes native sidecar (an init container with
+  # restartPolicy: Always).  Kubernetes then stops it only after the CE
+  # container has exited, so the CE's shutdown lines are shipped.
+  # Requires Kubernetes >= 1.29.
+  NativeSidecar: false
+  # Send Alloy's own warnings and errors to Loki (job="osg-hosted-ce-alloy"),
+  # so a sidecar that matches no files, cannot read them, or cannot push is
+  # visible from Loki.
+  SelfLogs:
+    Enabled: true
+    Level: warn
+  # Drop the CollectorLog 'MachineSlotAd/MachinePvtAd : Updating ...' lines,
+  # which are about half of all bytes on a busy CE.  Glidein slot activity is
+  # still visible from the Invalidate/Removed lines.
+  DropCollectorAdUpdates: false
+  # Severity for HTCondor daemon logs comes from the debug tag at the start of
+  # the line: (D_ERROR)/(D_FAILURE) -> error, (D_AUDIT) -> audit, else info.
+  # Lines matching these phrases are also marked error, for failures HTCondor
+  # logs under D_ALWAYS.  Keep phrases free of backslashes and quotes.
+  CondorErrorPhrases:
+    - "failed to connect"
+    - "server was busy"
+  # Severity for the untagged files (gratia, fetch-crl, WN client updater,
+  # KernelTuning).  Applied in order; the LAST matching rule wins.
   DefaultLevel: info
-  # Severity classification rules, applied in order against the log line.
-  # The LAST rule whose 'match' regex hits wins, so these run least to most
-  # severe.  'match' is a LogQL line-filter regex; avoid characters that would
-  # need escaping through both Alloy and LogQL quoting.
-  #
-  # HTCondor tags lines (D_ERROR), (D_ALWAYS:2), (D_AUDIT) and so on, and the
-  # gratia accounting logs carry no tag, which is why these match on the tag
-  # name rather than on a level field that does not exist.
   LevelRules:
     - level: success
-      match: "(?i)success"
-    - level: audit
-      match: "D_AUDIT"
+      match: "sent successfully: [1-9]"
     - level: warning
       match: "(?i)warn"
     - level: error
-      match: "D_ERROR|(?i)error"
-  # Log files for Alloy to tail.  The default assumes Persistence.LogVolume
-  # is mounted at /var/log/condor-ce in the main container.
-  #
-  # HTCondor names its daemon logs without an extension, so the '*Log'
-  # pattern is what picks up the logs written while the CE is running:
-  # SchedLog, MasterLog, CollectorLog, JobRouterLog, SharedPortLog, ProcLog,
-  # ToolLog, AuditLog and AuditPayloadLog.  The '**/*.log' pattern covers
-  # KernelTuning.log and the dated gratia accounting logs.
-  ScrapePaths:
-    - /var/log/condor-ce/*Log
-    - /var/log/condor-ce/**/*.log
+      match: "(?i)(error|traceback|exception)|failed: [1-9]"
+  # Job-ad changes written as JSON lines to /var/log/condor-ce/jobads/ and
+  # shipped with logtype="jobads": on each run, the queued jobs whose status
+  # changed and the jobs that left the queue since the previous run.  This is
+  # where hold reasons and the CE -> routed -> remote batch job IDs live; they
+  # never appear in the daemon logs.  Uses the cron daemon in the hosted-ce
+  # image (the same one that runs fetch-crl).  GridResource and GridJobId
+  # contain the remote login account and host.
+  JobAds:
+    Enabled: false
+    # Cron schedule for the snapshot.
+    Schedule: "*/10 * * * *"
+    # Only these attributes are exported.  Leave out Owner, User,
+    # x509userproxysubject, Environment, Args and other identity or payload
+    # fields.
+    Attributes:
+      - ClusterId
+      - ProcId
+      - GlobalJobId
+      - JobUniverse
+      - JobStatus
+      - EnteredCurrentStatus
+      - QDate
+      - JobCurrentStartDate
+      - CompletionDate
+      - NumJobStarts
+      - NumHolds
+      - HoldReason
+      - HoldReasonCode
+      - HoldReasonSubCode
+      - LastHoldReason
+      - RoutedFromJobId
+      - RoutedToJobId
+      - RouteName
+      - GridResource
+      - GridJobId
+      - GridJobStatus
+      - RemoteWallClockTime
+      - ExitCode
+      - ExitBySignal
+      - RequestCpus
+      - RequestMemory
   # CPU/memory requests and limits for the sidecar.
   Resources:
     requests:
@@ -289,6 +369,11 @@ AlloySidecar:
     limits:
       cpu: 200m
       memory: 256Mi
+
+# Seconds Kubernetes waits after SIGTERM before killing the pod (Kubernetes
+# default: 30).  The drain-ce.sh preStop hook and the CE's own shutdown both
+# have to fit in this window.
+TerminationGracePeriodSeconds: null
 
 # FOR DEVELOPMENT PURPOSES ONLY!
 # Setting 'Enabled: true' below does the following:
