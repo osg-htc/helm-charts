@@ -37,3 +37,66 @@ Default host cert/key secret name.
 {{ include "osg-hosted-ce.name" . }}-gencert
 {{- end -}}
 {{- end -}}
+
+{{/*
+The Alloy log-shipping container.  Rendered as a regular container, or as a
+Kubernetes native sidecar (init container with restartPolicy: Always) when
+AlloySidecar.NativeSidecar is set, so it is stopped only after the CE exits.
+*/}}
+{{- define "osg-hosted-ce.alloy-container" -}}
+- name: alloy
+  image: {{ .Values.AlloySidecar.Image }}
+  imagePullPolicy: IfNotPresent
+  {{- if .Values.AlloySidecar.NativeSidecar }}
+  restartPolicy: Always
+  {{- end }}
+  args:
+    - run
+    - /etc/alloy/config.alloy
+    - --server.http.listen-addr=0.0.0.0:12345
+    {{- if eq (.Values.AlloySidecar.Positions | default "LogVolume") "LogVolume" }}
+    - --storage.path=/var/lib/alloy
+    {{- else }}
+    - --storage.path=/tmp/alloy
+    {{- end }}
+  env:
+    - name: POD_NAME
+      valueFrom:
+        fieldRef:
+          fieldPath: metadata.name
+    - name: POD_NAMESPACE
+      valueFrom:
+        fieldRef:
+          fieldPath: metadata.namespace
+    - name: NODE_NAME
+      valueFrom:
+        fieldRef:
+          fieldPath: spec.nodeName
+  volumeMounts:
+    - name: alloy-config
+      mountPath: /etc/alloy
+    {{- if .Values.AlloySidecar.PasswordSecret }}
+    # Mounted outside /etc/alloy: that path is owned by the alloy-config
+    # ConfigMap volume, and binding a subPath file inside another volume
+    # mount fails at container init with "not a directory".
+    - name: alloy-loki-password
+      mountPath: /etc/alloy-secrets
+      readOnly: true
+    {{- end }}
+    - name: log-volume
+      mountPath: /var/log/condor-ce
+      readOnly: true
+    {{- if eq (.Values.AlloySidecar.Positions | default "LogVolume") "LogVolume" }}
+    # Read positions live next to the logs they describe, so they survive pod
+    # restarts.  Same PVC as above, writable, limited to its .alloy directory.
+    - name: log-volume
+      mountPath: /var/lib/alloy
+      subPath: .alloy
+    {{- end }}
+  ports:
+    - name: alloy-http
+      containerPort: 12345
+      protocol: TCP
+  resources:
+    {{- toYaml .Values.AlloySidecar.Resources | nindent 4 }}
+{{- end -}}

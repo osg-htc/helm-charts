@@ -1,4 +1,12 @@
-{{ if .Values.AlloySidecar.Enabled }}
+{{- if .Values.AlloySidecar.Enabled }}
+{{- if not .Values.Persistence.LogVolume }}
+{{- fail "AlloySidecar.Enabled requires Persistence.LogVolume: the sidecar tails the CE logs from that PVC" }}
+{{- end }}
+{{- $a := .Values.AlloySidecar }}
+{{- $log := "/var/log/condor-ce" }}
+{{- /* Without saved positions, tailing from the end is the only way to avoid
+       re-sending a file on every restart; with them, new files are read whole. */}}
+{{- $fromEnd := ne ($a.Positions | default "LogVolume") "LogVolume" }}
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -11,74 +19,279 @@ metadata:
     app.kubernetes.io/instance: {{ .Release.Name }}
 data:
   config.alloy: |+
-    // Scrape the CE log files.  When Persistence.LogVolume is enabled the
-    // main container writes to /var/log/condor-ce; otherwise we fall back to
-    // the Kubernetes pod log directory (requires the kubelet log directory to
-    // be mounted into the sidecar).
-    //
-    // Every element carries a trailing comma: Alloy terminates expressions at
-    // the newline, so a multi-line list whose closing bracket sits on its own
-    // line needs one after the final element too.
-    local.file_match "ce_logs" {
-      path_targets = [
-      {{- range .Values.AlloySidecar.ScrapePaths }}
-        { __path__ = "{{ . }}", job = "osg-hosted-ce", instance = "{{ $.Values.Instance }}", resource = "{{ $.Values.Topology.Resource }}" },
+    // Alloy's own warnings and errors.  Shipped to Loki as
+    // job="osg-hosted-ce-alloy" so a sidecar that matches no files, cannot read
+    // them, or cannot push shows up there instead of failing silently.
+    logging {
+      level  = "{{ $a.SelfLogs.Level | default "warn" }}"
+      format = "logfmt"
+      {{- if $a.SelfLogs.Enabled }}
+      write_to = [loki.process.alloy_self.receiver]
       {{- end }}
+    }
+
+    // ---------------------------------------------------------------- files
+    // HTCondor-CE daemon logs.  Rotated copies (SchedLog.<timestamp>, ...)
+    // do not match '*Log', so nothing is read twice.
+    local.file_match "condor" {
+      path_targets = [
+        { __path__ = "{{ $log }}/*Log" },
       ]
     }
 
-    loki.source.file "ce_logs" {
-      targets       = local.file_match.ce_logs.targets
-      forward_to    = [loki.process.ce_logs.receiver]
+    // One GridmanagerLog.<user> per remote user, created when that user's
+    // first job is routed.  Rotated copies (.old, .<timestamp>) are excluded.
+    local.file_match "gridmanager" {
+      path_targets = [
+        { __path__ = "{{ $log }}/GridmanagerLog.*", __path_exclude__ = "{{ $log }}/GridmanagerLog.*.*" },
+      ]
+    }
+
+    // Gratia accounting logs, one file per day (YYYY-MM-DD.log), never written
+    // after its day.  ignore_older_than bounds what the first start reads; it
+    // is longer than a day so a file cannot drop out of the target list (and
+    // lose its saved position) while it is still being written.
+    local.file_match "gratia" {
+      path_targets = [
+        { __path__ = "{{ $log }}/gratia/*.log" },
+      ]
+      ignore_older_than = "25h"
+    }
+
+    // Other CE-side logs without HTCondor timestamps: KernelTuning.log
+    // (startup), fetch-crl (every 6h, overwritten each run) and the
+    // worker-node client updater (one file per endpoint, named
+    // <Topology.Resource>-<remote user>, written at startup and every 12h).
+    local.file_match "aux" {
+      path_targets = [
+        { __path__ = "{{ $log }}/KernelTuning.log" },
+        { __path__ = "{{ $log }}/fetch-crl" },
+        { __path__ = "{{ $log }}/{{ .Values.Topology.Resource }}-*" },
+        {{- range $a.ExtraScrapePaths }}
+        { __path__ = "{{ . }}" },
+        {{- end }}
+      ]
+    }
+
+    {{- if $a.JobAds.Enabled }}
+
+    // Job-ad snapshots written by /usr/local/bin/ce-jobads-export.
+    local.file_match "jobads" {
+      path_targets = [
+        { __path__ = "{{ $log }}/jobads/*.jsonl" },
+      ]
+    }
+    {{- end }}
+
+    // tail_from_end applies to every file with no saved position, including a
+    // file created after Alloy started: with it set, the lines written before
+    // the next discovery pass (up to 10s) are skipped.  In 4.20 this dropped
+    // the first gratia run of every day.  So only the daemon logs, which exist
+    // from CE start and rotate in place, tail from the end; the other sources
+    // read new files whole when positions are kept on the LogVolume.
+    loki.source.file "condor" {
+      targets       = local.file_match.condor.targets
+      forward_to    = [loki.process.condor.receiver]
       tail_from_end = true
     }
 
-    // Static labels applied to every log entry.  Alloy has no top-level
-    // variable binding, so the label set is written inline here rather than
-    // defined once and referenced.
-    loki.process "ce_logs" {
+    loki.source.file "gridmanager" {
+      targets       = local.file_match.gridmanager.targets
+      forward_to    = [loki.process.condor.receiver]
+      tail_from_end = {{ $fromEnd }}
+    }
+
+    loki.source.file "gratia" {
+      targets       = local.file_match.gratia.targets
+      forward_to    = [loki.process.untagged.receiver]
+      tail_from_end = {{ $fromEnd }}
+    }
+
+    loki.source.file "aux" {
+      targets       = local.file_match.aux.targets
+      forward_to    = [loki.process.untagged.receiver]
+      tail_from_end = {{ $fromEnd }}
+    }
+
+    {{- if $a.JobAds.Enabled }}
+
+    loki.source.file "jobads" {
+      targets       = local.file_match.jobads.targets
+      forward_to    = [loki.process.jobads.receiver]
+      tail_from_end = {{ $fromEnd }}
+    }
+    {{- end }}
+
+    // ------------------------------------------------------ HTCondor logs
+    loki.process "condor" {
       stage.static_labels {
+        values = { "logtype" = "condor", "level" = "info" }
+      }
+
+      // Join continuation lines (JobRouter routing tables, SharedPort ClassAd
+      // dumps, preen reports) onto the timestamped line they belong to.
+      stage.multiline {
+        firstline     = "^\\d{2}/\\d{2}/\\d{2} \\d{2}:\\d{2}:\\d{2} "
+        max_wait_time = "3s"
+        max_lines     = 500
+      }
+
+      // "MM/DD/YY HH:MM:SS [(cid:N)] [(D_TAG[:n])] message"
+      stage.regex {
+        expression = "^(?P<ts>\\d{2}/\\d{2}/\\d{2} \\d{2}:\\d{2}:\\d{2}) (?:\\(cid:(?P<cid>\\d+)\\) )?(?:\\((?P<dc_tag>D_[A-Z_]+)(?::\\d+)?\\) )?"
+      }
+
+      // Use the time HTCondor wrote the line (UTC in the CE container), not
+      // the time Alloy read it.  Matters when Alloy catches up after a restart.
+      // Lines in the same second keep their order (duplicates are fudged by 1ns).
+      stage.timestamp {
+        source            = "ts"
+        format            = "01/02/06 15:04:05"
+        location          = "UTC"
+        action_on_failure = "fudge"
+      }
+
+      // Job identifiers, kept as structured metadata rather than labels
+      // (unbounded cardinality).  Query with e.g. | ce_job_id="8163.0".
+      stage.regex {
+        expression = "\\(src=(?P<ce_job_id>\\d+\\.\\d+),dest=(?P<routed_job_id>\\d+\\.\\d+),route=(?P<route>[^)]+)\\)"
+      }
+      stage.regex {
+        expression = "[Jj]ob (?P<job_id>\\d+\\.\\d+)"
+      }
+      stage.match {
+        selector = "{filename=~\".*/GridmanagerLog[.].*\"}"
+        stage.regex {
+          expression = "\\((?P<job_id>\\d+\\.\\d+)\\)"
+        }
+      }
+      stage.structured_metadata {
         values = {
-        {{- range $key, $value := .Values.AlloySidecar.ExtraLabels }}
-          "{{ $key }}" = "{{ $value }}",
-        {{- end }}
-          "instance" = "{{ .Values.Instance }}",
-          "resource" = "{{ .Values.Topology.Resource }}",
-          "level"    = "{{ .Values.AlloySidecar.DefaultLevel }}",
+          "cid"           = "",
+          "dc_tag"        = "",
+          "job_id"        = "",
+          "ce_job_id"     = "",
+          "routed_job_id" = "",
+          "route"         = "",
         }
       }
 
-      // Severity classification.  HTCondor does not write a level field; it
-      // tags lines with a debug category such as (D_ERROR), (D_ALWAYS:2) or
-      // (D_AUDIT), and the gratia accounting logs carry no tag at all.  Without
-      // a label, a dashboard can only substring-match the line, which misses
-      // the ~99% of lines that contain no severity word.
-      //
-      // Each block below overwrites 'level' when its selector matches, so the
-      // LAST matching block wins.  Order is therefore least to most severe:
-      // a line tagged (D_AUDIT) that also says "error" is classified error.
-      // The default above guarantees every line carries a level.
-      {{- range .Values.AlloySidecar.LevelRules }}
+      // Severity from HTCondor's own debug tag instead of a word match, so
+      // "Daemon Log is logging: D_ALWAYS:2 D_ERROR ..." banners stay info.
+      stage.labels {
+        values = { "dc_tag" = "" }
+      }
       stage.match {
-        selector = "{job=\"osg-hosted-ce\"} |~ \"{{ .match }}\""
+        selector = "{dc_tag=\"D_AUDIT\"}"
+        stage.static_labels { values = { "level" = "audit" } }
+      }
+      stage.match {
+        selector = "{dc_tag=~\"D_ERROR|D_FAILURE\"}"
+        stage.static_labels { values = { "level" = "error" } }
+      }
+      {{- range $a.CondorErrorPhrases }}
+      stage.match {
+        selector = "{logtype=\"condor\"} |= \"{{ . }}\""
+        stage.static_labels { values = { "level" = "error" } }
+      }
+      {{- end }}
+      stage.label_drop {
+        values = ["dc_tag"]
+      }
+
+      {{- if $a.DropCollectorAdUpdates }}
+
+      stage.match {
+        selector = "{filename=~\".*/CollectorLog\"} |~ \"Machine(Slot|Pvt)Ad *: Updating\""
+        action   = "drop"
+      }
+      {{- end }}
+
+      forward_to = [loki.process.common.receiver]
+    }
+
+    // ------------------------------------- gratia, fetch-crl, WN client, ...
+    loki.process "untagged" {
+      stage.static_labels {
+        values = { "logtype" = "untagged", "level" = "{{ $a.DefaultLevel }}" }
+      }
+
+      // Each block below overwrites 'level' when its selector matches, so the
+      // LAST matching rule wins.  Order the rules least to most severe.
+      {{- range $a.LevelRules }}
+      stage.match {
+        selector = "{logtype=\"untagged\"} |~ \"{{ .match }}\""
         stage.static_labels { values = { "level" = "{{ .level }}" } }
       }
       {{- end }}
 
+      forward_to = [loki.process.common.receiver]
+    }
+
+    {{- if $a.JobAds.Enabled }}
+
+    // --------------------------------------------------------------- job ads
+    loki.process "jobads" {
+      stage.static_labels {
+        values = { "logtype" = "jobads", "level" = "info" }
+      }
+      stage.json {
+        expressions = { "snapshot" = "SnapshotTime", "ad_source" = "Source" }
+      }
+      stage.timestamp {
+        source = "snapshot"
+        format = "Unix"
+      }
+      stage.structured_metadata {
+        values = { "ad_source" = "" }
+      }
+      forward_to = [loki.process.common.receiver]
+    }
+    {{- end }}
+
+    {{- if $a.SelfLogs.Enabled }}
+
+    // ------------------------------------------------- Alloy's own logs
+    loki.process "alloy_self" {
+      stage.static_labels {
+        values = { "job" = "osg-hosted-ce-alloy", "logtype" = "alloy" }
+      }
+      forward_to = [loki.process.common.receiver]
+    }
+    {{- end }}
+
+    // ------------------------------------------------- labels on everything
+    loki.process "common" {
+      stage.static_labels {
+        values = {
+        {{- range $key, $value := $a.ExtraLabels }}
+          "{{ $key }}" = "{{ $value }}",
+        {{- end }}
+          "instance"     = "{{ .Values.Instance }}",
+          "resource"     = "{{ .Values.Topology.Resource }}",
+          "ce_image_tag" = "{{ .Values.ContainerTags.HostedCE }}",
+        }
+      }
+      // CE log streams get job="osg-hosted-ce"; Alloy's own logs already
+      // carry job="osg-hosted-ce-alloy".
+      stage.match {
+        selector = "{logtype=~\"condor|untagged|jobads\"}"
+        stage.static_labels { values = { "job" = "osg-hosted-ce" } }
+      }
       forward_to = [loki.write.default.receiver]
     }
 
     loki.write "default" {
       endpoint {
-        name          = "loki-osg"
-        url           = "{{ .Values.AlloySidecar.Endpoint }}"
-        tenant_id     = "{{ .Values.AlloySidecar.TenantID }}"
-        {{ if .Values.AlloySidecar.PasswordSecret }}
+        name      = "loki-osg"
+        url       = "{{ $a.Endpoint }}"
+        tenant_id = "{{ $a.TenantID }}"
+        {{- if $a.PasswordSecret }}
         basic_auth {
-          username      = "{{ .Values.AlloySidecar.Username }}"
+          username      = "{{ $a.Username }}"
           password_file = "/etc/alloy-secrets/password"
         }
-        {{ end }}
+        {{- end }}
       }
     }
-{{ end }}
+{{- end }}
