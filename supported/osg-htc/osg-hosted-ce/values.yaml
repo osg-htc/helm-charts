@@ -60,6 +60,21 @@ RemoteCluster:
   # Control whether the remote shell is invoked as a login shell (bash -l)
   LoginShell: True
 
+# With RemoteCluster.Batch: kubernetes, glideins run as pods in this
+# cluster, through k8s_gahp, instead of on a remote cluster over SSH; the
+# RemoteCluster SSH settings are then unused.
+Kubernetes:
+  # The CE image: the hosted CE with k8s_gahp.
+  Image: ghcr.io/bbockelm/k8s-gahp-ce:25
+  # The image glidein pods run.
+  GlideinImage: ghcr.io/bbockelm/k8s-gahp-glidein:25
+  # Namespace for glidein pods; the release's namespace if null. The chart
+  # makes a Role there for the CE's service account.
+  Namespace: null
+  # Optional Pod, as YAML, that every glidein pod starts from: node
+  # selectors, tolerations, priority class, volumes such as CVMFS.
+  PodTemplate: null
+
 Networking:
   ServiceType: "LoadBalancer"
   # The hostname that the CE should use. 

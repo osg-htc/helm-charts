@@ -1,0 +1,57 @@
+{{- if include "osg-hosted-ce.kubernetes" . }}
+# The CE's identity for creating glidein pods (k8s_gahp), and what it may
+# do in their namespace.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ template "osg-hosted-ce.fullname" . }}
+  labels:
+    app: {{ template "osg-hosted-ce.name" . }}
+    instance: {{ .Values.Instance }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ template "osg-hosted-ce.fullname" . }}-glideins
+  namespace: {{ include "osg-hosted-ce.glideinNamespace" . }}
+  labels:
+    app: {{ template "osg-hosted-ce.name" . }}
+    instance: {{ .Values.Instance }}
+rules:
+- apiGroups: [""]
+  resources: ["pods"]
+  verbs: ["create", "get", "list", "watch", "patch", "delete"]
+- apiGroups: [""]
+  resources: ["pods/exec"]
+  verbs: ["create"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ template "osg-hosted-ce.fullname" . }}-glideins
+  namespace: {{ include "osg-hosted-ce.glideinNamespace" . }}
+  labels:
+    app: {{ template "osg-hosted-ce.name" . }}
+    instance: {{ .Values.Instance }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ template "osg-hosted-ce.fullname" . }}-glideins
+subjects:
+- kind: ServiceAccount
+  name: {{ template "osg-hosted-ce.fullname" . }}
+  namespace: {{ .Release.Namespace }}
+{{- if .Values.Kubernetes.PodTemplate }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: osg-hosted-ce-{{ .Values.Instance }}-pod-template
+  labels:
+    app: {{ template "osg-hosted-ce.name" . }}
+    instance: {{ .Values.Instance }}
+data:
+  pod-template.yaml: |
+{{ .Values.Kubernetes.PodTemplate | indent 4 }}
+{{- end }}
+{{- end }}

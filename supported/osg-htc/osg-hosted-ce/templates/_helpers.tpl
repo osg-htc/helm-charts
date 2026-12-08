@@ -37,3 +37,18 @@ Default host cert/key secret name.
 {{ include "osg-hosted-ce.name" . }}-gencert
 {{- end -}}
 {{- end -}}
+
+{{/*
+"true" when the CE runs glideins as pods in this cluster (k8s_gahp)
+instead of over SSH; "" otherwise.
+*/}}
+{{- define "osg-hosted-ce.kubernetes" -}}
+{{- if eq (lower .Values.RemoteCluster.Batch) "kubernetes" -}}true{{- end -}}
+{{- end -}}
+
+{{/*
+Namespace glidein pods go in.
+*/}}
+{{- define "osg-hosted-ce.glideinNamespace" -}}
+{{- .Values.Kubernetes.Namespace | default .Release.Namespace -}}
+{{- end -}}

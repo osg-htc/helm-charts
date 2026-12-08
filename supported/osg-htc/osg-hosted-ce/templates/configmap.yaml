@@ -72,6 +72,17 @@ data:
 {{ end }}
 
     SLATE_HOSTED_CE = True
+{{- if include "osg-hosted-ce.kubernetes" . }}
+
+    # Glideins run as pods in this cluster (k8s_gahp), with the CE's
+    # service account.
+    K8S_GAHP_IN_CLUSTER = true
+    K8S_GAHP_NAMESPACE = {{ include "osg-hosted-ce.glideinNamespace" . }}
+    K8S_CE_GLIDEIN_IMAGE = {{ .Values.Kubernetes.GlideinImage }}
+    {{- if .Values.Kubernetes.PodTemplate }}
+    K8S_GAHP_POD_TEMPLATE = /etc/condor-ce/k8s/pod-template.yaml
+    {{- end }}
+{{- end }}
     OSG_HOSTED_CE = True
     SCHEDD_ATTRS = $(SCHEDD_ATTRS) SLATE_HOSTED_CE OSG_HOSTED_CE
 
@@ -139,9 +150,13 @@ data:
     JOB_ROUTER_POST_ROUTE_TRANSFORM_NAMES = $(JOB_ROUTER_POST_ROUTE_TRANSFORM_NAMES) Token
 
     JOB_ROUTER_TRANSFORM_GridResource @=jrt
+        {{- if include "osg-hosted-ce.kubernetes" . }}
+        hosted_grid_resource = batch kubernetes
+        {{- else }}
         hosted_grid_resource = batch {{ .Values.RemoteCluster.Batch }} $(MY.Owner)@{{ .Values.RemoteCluster.LoginHost }} --rgahp-glite ~/{{ .Values.RemoteCluster.BoscoDir | default "~/bosco"}}/glite
         {{- if not .Values.RemoteCluster.SSHBatchMode }} --rgahp-nobatchmode{{ end }}
         {{- if not .Values.RemoteCluster.LoginShell }} --rgahp-nologin{{ end }}
+        {{- end }}
         SET GridResource "$(hosted_grid_resource)"
         # This is the old name for hosted_grid_resource.
         # We can remove this once all CEs are updated to not use it.
