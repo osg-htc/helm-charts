@@ -44,8 +44,27 @@ data:
         {{- end }}
           "instance" = "{{ .Values.Instance }}",
           "resource" = "{{ .Values.Topology.Resource }}",
+          "level"    = "{{ .Values.AlloySidecar.DefaultLevel }}",
         }
       }
+
+      // Severity classification.  HTCondor does not write a level field; it
+      // tags lines with a debug category such as (D_ERROR), (D_ALWAYS:2) or
+      // (D_AUDIT), and the gratia accounting logs carry no tag at all.  Without
+      // a label, a dashboard can only substring-match the line, which misses
+      // the ~99% of lines that contain no severity word.
+      //
+      // Each block below overwrites 'level' when its selector matches, so the
+      // LAST matching block wins.  Order is therefore least to most severe:
+      // a line tagged (D_AUDIT) that also says "error" is classified error.
+      // The default above guarantees every line carries a level.
+      {{- range .Values.AlloySidecar.LevelRules }}
+      stage.match {
+        selector = "{job=\"osg-hosted-ce\"} |~ \"{{ .match }}\""
+        stage.static_labels { values = { "level" = "{{ .level }}" } }
+      }
+      {{- end }}
+
       forward_to = [loki.write.default.receiver]
     }
 

@@ -250,6 +250,26 @@ AlloySidecar:
   ExtraLabels:
     cluster: tiger
     component: hosted-ce
+  # Severity label applied to every line before the rules below run, so that
+  # no line is ever left without a 'level'.
+  DefaultLevel: info
+  # Severity classification rules, applied in order against the log line.
+  # The LAST rule whose 'match' regex hits wins, so these run least to most
+  # severe.  'match' is a LogQL line-filter regex; avoid characters that would
+  # need escaping through both Alloy and LogQL quoting.
+  #
+  # HTCondor tags lines (D_ERROR), (D_ALWAYS:2), (D_AUDIT) and so on, and the
+  # gratia accounting logs carry no tag, which is why these match on the tag
+  # name rather than on a level field that does not exist.
+  LevelRules:
+    - level: success
+      match: "(?i)success"
+    - level: audit
+      match: "D_AUDIT"
+    - level: warning
+      match: "(?i)warn"
+    - level: error
+      match: "D_ERROR|(?i)error"
   # Log files for Alloy to tail.  The default assumes Persistence.LogVolume
   # is mounted at /var/log/condor-ce in the main container.
   #
