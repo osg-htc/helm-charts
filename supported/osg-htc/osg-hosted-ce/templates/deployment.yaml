@@ -27,6 +27,11 @@ spec:
         app.kubernetes.io/instance: {{ .Release.Name }}
     spec:
       enableServiceLinks: false
+      {{- if and (include "osg-hosted-ce.kubernetes" .) (not .Values.Kubernetes.KubeconfigSecret) }}
+      # k8s_gahp creates glidein pods with this account.
+      serviceAccountName: {{ template "osg-hosted-ce.fullname" . }}
+      automountServiceAccountToken: true
+      {{- end }}
       {{ if .Values.NodeSelection.Enabled }}
       nodeSelector: 
         {{ if .Values.NodeSelection.NodeLabels}}
@@ -67,6 +72,20 @@ spec:
       - name: osg-hosted-ce-{{ .Values.Instance }}-scitokens
         configMap:
           name: osg-hosted-ce-{{ .Values.Instance }}-scitokens
+      {{- if include "osg-hosted-ce.kubernetes" . }}
+      {{- if .Values.Kubernetes.PodTemplate }}
+      - name: k8s-pod-template
+        configMap:
+          name: osg-hosted-ce-{{ .Values.Instance }}-pod-template
+      {{- end }}
+      {{- if .Values.Kubernetes.KubeconfigSecret }}
+      # Read by k8s_gahp as the users glideins map to.
+      - name: k8s-cluster
+        secret:
+          secretName: {{ .Values.Kubernetes.KubeconfigSecret }}
+          defaultMode: 0o444
+      {{- end }}
+      {{- else }}
       - name: bosco-ssh-private-key-volume
         secret: 
           secretName: {{ .Values.RemoteCluster.PrivateKeySecret }}
@@ -74,6 +93,7 @@ spec:
           - key: bosco.key
             path: bosco.key
             mode: 256
+      {{- end }}
       {{ if .Values.RemoteCluster.SSHCertificateSecret }}
       - name: bosco-ssh-cert-volume
         secret:
@@ -139,7 +159,9 @@ spec:
       {{ end }}
       containers:
       - name: osg-hosted-ce
-        {{ if .Values.ContainerTags.HostedCE | default "" | contains "23-" }}
+        {{ if include "osg-hosted-ce.kubernetes" . }}
+        image: {{ .Values.Kubernetes.Image }}
+        {{ else if .Values.ContainerTags.HostedCE | default "" | contains "23-" }}
         image: hub.opensciencegrid.org/opensciencegrid/hosted-ce:{{ .Values.ContainerTags.HostedCE }}
         {{ else }}
         image: hub.opensciencegrid.org/osg-htc/hosted-ce:{{ .Values.ContainerTags.HostedCE }}
@@ -155,9 +177,22 @@ spec:
           subPath: {{ .File }}
         {{- end}}
         {{ end }}
+        {{- if include "osg-hosted-ce.kubernetes" . }}
+        {{- if .Values.Kubernetes.PodTemplate }}
+        - name: k8s-pod-template
+          mountPath: /etc/condor-ce/k8s/pod-template.yaml
+          subPath: pod-template.yaml
+        {{- end }}
+        {{- if .Values.Kubernetes.KubeconfigSecret }}
+        - name: k8s-cluster
+          mountPath: /etc/condor-ce/k8s/cluster
+          readOnly: true
+        {{- end }}
+        {{- else }}
         - name: bosco-ssh-private-key-volume
           mountPath: /etc/osg/bosco.key
           subPath: bosco.key
+        {{- end }}
         {{ if .Values.RemoteCluster.SSHCertificateSecret }}
         - name: bosco-ssh-cert-volume
           mountPath: /etc/osg/bosco.key-cert.pub
