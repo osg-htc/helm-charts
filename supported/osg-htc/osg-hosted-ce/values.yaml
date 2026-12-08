@@ -68,9 +68,22 @@ Kubernetes:
   Image: ghcr.io/bbockelm/k8s-gahp-ce:25
   # The image glidein pods run.
   GlideinImage: ghcr.io/bbockelm/k8s-gahp-glidein:25
-  # Namespace for glidein pods; the release's namespace if null. The chart
-  # makes a Role there for the CE's service account.
+  # Namespace for glidein pods. In this cluster: the release's namespace
+  # if null, and the chart makes a Role there for the CE's service account.
+  # In another cluster (KubeconfigSecret): the kubeconfig context's
+  # namespace if null.
   Namespace: null
+  # Glidein pods in another cluster (say this CE on Tiger, its glideins on
+  # NRP): a Secret holding `kubeconfig` and the files it names, mounted at
+  # /etc/condor-ce/k8s/cluster/. With a service account's token as
+  # `token`, the kubeconfig's user can say
+  # `tokenFile: /etc/condor-ce/k8s/cluster/token`, and a rotated token is
+  # used without a restart. That account needs, in Namespace, create/get/
+  # list/watch/patch/delete on pods and get/create on pods/exec; the chart
+  # then makes no ServiceAccount or Role.
+  KubeconfigSecret: null
+  # Context in that kubeconfig; its current context if null.
+  Context: null
   # Optional Pod, as YAML, that every glidein pod starts from: node
   # selectors, tolerations, priority class, volumes such as CVMFS.
   PodTemplate: null

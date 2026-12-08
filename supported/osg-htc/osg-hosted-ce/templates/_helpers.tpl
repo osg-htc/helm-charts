@@ -50,5 +50,9 @@ instead of over SSH; "" otherwise.
 Namespace glidein pods go in.
 */}}
 {{- define "osg-hosted-ce.glideinNamespace" -}}
-{{- .Values.Kubernetes.Namespace | default .Release.Namespace -}}
+{{- if .Values.Kubernetes.Namespace -}}
+{{- .Values.Kubernetes.Namespace -}}
+{{- else if not .Values.Kubernetes.KubeconfigSecret -}}
+{{- .Release.Namespace -}}
+{{- end -}}
 {{- end -}}

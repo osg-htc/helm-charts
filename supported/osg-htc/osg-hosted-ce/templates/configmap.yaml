@@ -74,10 +74,20 @@ data:
     SLATE_HOSTED_CE = True
 {{- if include "osg-hosted-ce.kubernetes" . }}
 
+    {{- if .Values.Kubernetes.KubeconfigSecret }}
+    # Glideins run as pods (k8s_gahp) in the cluster this kubeconfig names.
+    K8S_GAHP_KUBECONFIG = /etc/condor-ce/k8s/cluster/kubeconfig
+    {{- if .Values.Kubernetes.Context }}
+    K8S_GAHP_CONTEXT = {{ .Values.Kubernetes.Context }}
+    {{- end }}
+    {{- else }}
     # Glideins run as pods in this cluster (k8s_gahp), with the CE's
     # service account.
     K8S_GAHP_IN_CLUSTER = true
-    K8S_GAHP_NAMESPACE = {{ include "osg-hosted-ce.glideinNamespace" . }}
+    {{- end }}
+    {{- with include "osg-hosted-ce.glideinNamespace" . }}
+    K8S_GAHP_NAMESPACE = {{ . }}
+    {{- end }}
     K8S_CE_GLIDEIN_IMAGE = {{ .Values.Kubernetes.GlideinImage }}
     {{- if .Values.Kubernetes.PodTemplate }}
     K8S_GAHP_POD_TEMPLATE = /etc/condor-ce/k8s/pod-template.yaml

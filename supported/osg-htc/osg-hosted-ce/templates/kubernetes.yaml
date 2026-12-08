@@ -1,4 +1,5 @@
 {{- if include "osg-hosted-ce.kubernetes" . }}
+{{- if not .Values.Kubernetes.KubeconfigSecret }}
 # The CE's identity for creating glidein pods (k8s_gahp), and what it may
 # do in their namespace.
 apiVersion: v1
@@ -21,9 +22,10 @@ rules:
 - apiGroups: [""]
   resources: ["pods"]
   verbs: ["create", "get", "list", "watch", "patch", "delete"]
+# Exec over WebSockets is a GET; the SPDY fallback is a POST (create).
 - apiGroups: [""]
   resources: ["pods/exec"]
-  verbs: ["create"]
+  verbs: ["get", "create"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
@@ -41,8 +43,9 @@ subjects:
 - kind: ServiceAccount
   name: {{ template "osg-hosted-ce.fullname" . }}
   namespace: {{ .Release.Namespace }}
-{{- if .Values.Kubernetes.PodTemplate }}
 ---
+{{- end }}
+{{- if .Values.Kubernetes.PodTemplate }}
 apiVersion: v1
 kind: ConfigMap
 metadata:

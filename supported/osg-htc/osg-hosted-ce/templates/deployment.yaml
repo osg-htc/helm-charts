@@ -27,7 +27,7 @@ spec:
         app.kubernetes.io/instance: {{ .Release.Name }}
     spec:
       enableServiceLinks: false
-      {{- if include "osg-hosted-ce.kubernetes" . }}
+      {{- if and (include "osg-hosted-ce.kubernetes" .) (not .Values.Kubernetes.KubeconfigSecret) }}
       # k8s_gahp creates glidein pods with this account.
       serviceAccountName: {{ template "osg-hosted-ce.fullname" . }}
       automountServiceAccountToken: true
@@ -77,6 +77,13 @@ spec:
       - name: k8s-pod-template
         configMap:
           name: osg-hosted-ce-{{ .Values.Instance }}-pod-template
+      {{- end }}
+      {{- if .Values.Kubernetes.KubeconfigSecret }}
+      # Read by k8s_gahp as the users glideins map to.
+      - name: k8s-cluster
+        secret:
+          secretName: {{ .Values.Kubernetes.KubeconfigSecret }}
+          defaultMode: 0o444
       {{- end }}
       {{- else }}
       - name: bosco-ssh-private-key-volume
@@ -175,6 +182,11 @@ spec:
         - name: k8s-pod-template
           mountPath: /etc/condor-ce/k8s/pod-template.yaml
           subPath: pod-template.yaml
+        {{- end }}
+        {{- if .Values.Kubernetes.KubeconfigSecret }}
+        - name: k8s-cluster
+          mountPath: /etc/condor-ce/k8s/cluster
+          readOnly: true
         {{- end }}
         {{- else }}
         - name: bosco-ssh-private-key-volume
