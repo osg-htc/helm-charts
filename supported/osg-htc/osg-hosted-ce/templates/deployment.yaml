@@ -134,6 +134,16 @@ spec:
         configMap:
           name: osg-hosted-ce-{{ .Values.Instance }}-alloy-config
       {{ end }}
+      {{ if .Values.MetricD.Enabled }}
+      - name: metricd-conf
+        configMap:
+          name: osg-hosted-ce-{{ .Values.Instance }}-metricd
+      {{ if .Values.MetricD.MetricsConfig }}
+      - name: metricd-metrics
+        configMap:
+          name: {{ .Values.MetricD.MetricsConfig }}
+      {{ end }}
+      {{ end }}
       {{ if eq .Values.Networking.ServiceType "HostNetwork" }}
       hostNetwork: true
       {{ end }}
@@ -208,10 +218,29 @@ spec:
           mountPath: /etc/condor-ce/tokens.d/TOKEN
           subPath: TOKEN
         {{ end }}
+        {{ if .Values.MetricD.Enabled }}
+        - name: metricd-conf
+          mountPath: /etc/condor-ce/config.d/90-metricd.conf
+          subPath: 90-metricd.conf
+        {{ if .Values.MetricD.Metrics }}
+        - name: metricd-conf
+          mountPath: /etc/condor-ce/metrics.d/metrics.conf
+          subPath: metrics.conf
+        {{ end }}
+        {{ if .Values.MetricD.MetricsConfig }}
+        - name: metricd-metrics
+          mountPath: /etc/condor-ce/metrics.d/
+        {{ end }}
+        {{ end }}
         ports:
         - name: htcondor-ce
           containerPort: 9619
           protocol: TCP
+        {{ if .Values.MetricD.Enabled }}
+        - name: metricd
+          containerPort: {{ .Values.MetricD.Port }}
+          protocol: TCP
+        {{ end }}
         env:
         {{ if eq .Values.Networking.ServiceType "HostNetwork" }}
         - name: _CONDOR_NETWORK_HOSTNAME

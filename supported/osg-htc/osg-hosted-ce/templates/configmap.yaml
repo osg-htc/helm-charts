@@ -201,3 +201,26 @@ data:
   ssh_known_hosts: |+
 {{ .Values.RemoteCluster.KnownHosts | indent 4}}
 {{ end }}
+{{ if .Values.MetricD.Enabled }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: osg-hosted-ce-{{ .Values.Instance }}-metricd
+  labels:
+    app: osg-hosted-ce
+    instance: {{ .Values.Instance }}
+    release: {{ .Release.Name }}
+    app.kubernetes.io/part-of: {{ .Chart.Name }}
+    app.kubernetes.io/instance: {{ .Release.Name }}
+data:
+  90-metricd.conf: |
+    USE FEATURE : METRICD
+    PROMETHEUS_HTTP_PORT = {{ .Values.MetricD.Port | default "8080" }}
+    PROMETHEUS_HTTP_LOCALHOST_ONLY = False
+    METRICD = $(LIBEXEC)/condor_metricd
+  {{ if .Values.MetricD.Metrics }}
+  metrics.conf: {{ .Values.MetricD.Metrics }}
+  {{ end }}
+  
+{{ end }}

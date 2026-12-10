@@ -13,5 +13,14 @@ spec:
   - ports:
     - protocol: TCP
       port: 9619
+{{ if and .Values.MetricD.Enabled }}
+  # Allow cluster internal ingress to the metricd prometheus metrics
+  - ports:
+    - protocol: TCP
+      port: {{ .Values.MetricD.Port }}
+    namspaceSelector:
+      matchLabels:
+        name: monitoring
+{{ end }}
   egress:
   - {}

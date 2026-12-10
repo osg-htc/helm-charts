@@ -290,6 +290,22 @@ AlloySidecar:
       cpu: 200m
       memory: 256Mi
 
+
+# Enable the MetricsD
+MetricD:
+  Enabled: false
+
+  Port: "8080" # Port on which to expose Prometheus metrics
+  # Add a Prometheus ServiceMonitor for the MetricsD
+  ServiceMonitor:
+    Enabled: false
+
+  # MetricD config-literal to supply to the CE
+  Metrics: ""
+
+  # ConfigMap containing MetricD config
+  MetricsConfig: null
+
 # FOR DEVELOPMENT PURPOSES ONLY!
 # Setting 'Enabled: true' below does the following:
 # - Configures the CE as an ITB host
