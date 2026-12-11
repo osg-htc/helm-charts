@@ -138,10 +138,21 @@ spec:
       - name: metricd-conf
         configMap:
           name: osg-hosted-ce-{{ .Values.Instance }}-metricd
-      {{ if .Values.MetricD.MetricsConfig }}
+      {{ if or .Values.MetricD.Metrics .Values.MetricD.MetricsConfig }}
       - name: metricd-metrics
-        configMap:
-          name: {{ .Values.MetricD.MetricsConfig }}
+        projected:
+          sources:
+            {{ if .Values.MetricD.Metrics }}
+            - configMap:
+                name: osg-hosted-ce-{{ .Values.Instance }}-metricd
+                items:
+                - key: metrics.conf
+                  path: metrics.conf
+            {{ end }}
+            {{ if .Values.MetricD.MetricsConfig }}
+            - configMap:
+                name: {{ .Values.MetricD.MetricsConfig }}
+            {{ end }}
       {{ end }}
       {{ end }}
       {{ if eq .Values.Networking.ServiceType "HostNetwork" }}
@@ -222,12 +233,7 @@ spec:
         - name: metricd-conf
           mountPath: /etc/condor-ce/config.d/90-metricd.conf
           subPath: 90-metricd.conf
-        {{ if .Values.MetricD.Metrics }}
-        - name: metricd-conf
-          mountPath: /etc/condor-ce/metrics.d/metrics.conf
-          subPath: metrics.conf
-        {{ end }}
-        {{ if .Values.MetricD.MetricsConfig }}
+        {{ if or .Values.MetricD.Metrics .Values.MetricD.MetricsConfig }}
         - name: metricd-metrics
           mountPath: /etc/condor-ce/metrics.d/
         {{ end }}

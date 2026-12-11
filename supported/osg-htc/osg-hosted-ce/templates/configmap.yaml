@@ -220,7 +220,8 @@ data:
     PROMETHEUS_HTTP_LOCALHOST_ONLY = False
     METRICD = $(LIBEXEC)/condor_metricd
   {{ if .Values.MetricD.Metrics }}
-  metrics.conf: {{ .Values.MetricD.Metrics }}
+  metrics.conf: |+
+{{ .Values.MetricD.Metrics | indent 4 }}
   {{ end }}
   
 {{ end }}
