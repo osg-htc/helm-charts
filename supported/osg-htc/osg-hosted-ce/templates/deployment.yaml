@@ -134,6 +134,13 @@ spec:
         configMap:
           name: osg-hosted-ce-{{ .Values.Instance }}-alloy-config
       {{ end }}
+      {{ if .Values.OTelCollectorSidecar.Enabled }}
+      - name: otel-collector-config
+        configMap:
+          name: osg-hosted-ce-{{ .Values.Instance }}-otel-collector-config
+      - name: otel-collector-storage
+        emptyDir: {}
+      {{ end }}
       {{ if eq .Values.Networking.ServiceType "HostNetwork" }}
       hostNetwork: true
       {{ end }}
@@ -327,4 +334,49 @@ spec:
             protocol: TCP
         resources:
 {{ toYaml .Values.AlloySidecar.Resources | indent 10 }}
+      {{ end }}
+      {{ if .Values.OTelCollectorSidecar.Enabled }}
+      {{ if not .Values.OTelCollectorSidecar.PasswordSecret }}
+      {{ fail "OTelCollectorSidecar.PasswordSecret is required when OTelCollectorSidecar.Enabled" }}
+      {{ end }}
+      - name: otel-collector
+        image: {{ .Values.OTelCollectorSidecar.Image }}
+        imagePullPolicy: IfNotPresent
+        args:
+          - --config=/etc/otelcol/config.yaml
+        env:
+          - name: OTLP_PASSWORD
+            valueFrom:
+              secretKeyRef:
+                name: {{ .Values.OTelCollectorSidecar.PasswordSecret }}
+                key: password
+          - name: POD_NAME
+            valueFrom:
+              fieldRef:
+                fieldPath: metadata.name
+          - name: POD_NAMESPACE
+            valueFrom:
+              fieldRef:
+                fieldPath: metadata.namespace
+          - name: NODE_NAME
+            valueFrom:
+              fieldRef:
+                fieldPath: spec.nodeName
+        {{- with .Values.OTelCollectorSidecar.SecurityContext }}
+        securityContext:
+{{ toYaml . | indent 10 }}
+        {{- end }}
+        volumeMounts:
+          - name: otel-collector-config
+            mountPath: /etc/otelcol
+            readOnly: true
+          - name: otel-collector-storage
+            mountPath: /var/lib/otelcol
+          {{ if .Values.Persistence.LogVolume }}
+          - name: log-volume
+            mountPath: /var/log/condor-ce
+            readOnly: true
+          {{ end }}
+        resources:
+{{ toYaml .Values.OTelCollectorSidecar.Resources | indent 10 }}
       {{ end }}
