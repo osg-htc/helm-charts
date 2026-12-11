@@ -25,6 +25,11 @@ spec:
         instance: {{ .Values.Instance }}
         app.kubernetes.io/part-of: {{ .Chart.Name }}
         app.kubernetes.io/instance: {{ .Release.Name }}
+      {{- if .Values.OTelCollectorSidecar.Enabled }}
+      annotations:
+        # Restart the pod when the sidecar's configuration changes.
+        checksum/otel-collector-config: {{ include (print $.Template.BasePath "/otel-collector-configmap.yaml") . | sha256sum }}
+      {{- end }}
     spec:
       enableServiceLinks: false
       {{ if .Values.NodeSelection.Enabled }}
@@ -215,11 +220,30 @@ spec:
           mountPath: /etc/condor-ce/tokens.d/TOKEN
           subPath: TOKEN
         {{ end }}
+        {{- if and .Values.OTelCollectorSidecar.Enabled .Values.OTelCollectorSidecar.CaptureStartupLog .Values.Persistence.LogVolume }}
+        # Copy this container's output to a file for the OTel sidecar to ship,
+        # then start the image's own entrypoint.  Output still goes to stdout.
+        command:
+          - /bin/bash
+          - -c
+          - |
+            dir={{ .Values.OTelCollectorSidecar.StartupLogDir | quote }}
+            mkdir -p "$dir"
+            find "$dir" -maxdepth 1 -name '*.log' ! -name "$HOSTED_CE_POD_NAME.log" -mtime +{{ int .Values.OTelCollectorSidecar.StartupLogRetentionDays }} -delete 2>/dev/null
+            exec > >(tee --output-error=warn -a "$dir/$HOSTED_CE_POD_NAME.log") 2>&1
+            exec {{ .Values.OTelCollectorSidecar.StartupCommand }}
+        {{- end }}
         ports:
         - name: htcondor-ce
           containerPort: 9619
           protocol: TCP
         env:
+        {{- if and .Values.OTelCollectorSidecar.Enabled .Values.OTelCollectorSidecar.CaptureStartupLog .Values.Persistence.LogVolume }}
+        - name: HOSTED_CE_POD_NAME
+          valueFrom:
+            fieldRef:
+              fieldPath: metadata.name
+        {{- end }}
         {{ if eq .Values.Networking.ServiceType "HostNetwork" }}
         - name: _CONDOR_NETWORK_HOSTNAME
           valueFrom:

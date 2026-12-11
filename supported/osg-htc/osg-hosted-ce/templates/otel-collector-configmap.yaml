@@ -1,5 +1,6 @@
 {{- if .Values.OTelCollectorSidecar.Enabled }}
 {{- $otel := .Values.OTelCollectorSidecar }}
+{{- $startupLog := and $otel.CaptureStartupLog .Values.Persistence.LogVolume }}
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -13,7 +14,7 @@ metadata:
 data:
   config.yaml: |
     extensions:
-      basicauth/gateway:
+      basic_auth/gateway:
         client_auth:
           username: {{ $otel.Username | quote }}
           password: ${env:OTLP_PASSWORD}
@@ -24,15 +25,35 @@ data:
         create_directory: true
 
     receivers:
-      filelog:
+      file_log:
         include:
         {{- range $otel.ScrapePaths }}
           - {{ . | quote }}
+        {{- end }}
+          # The worker-node client update log, <resource>-<user>.
+          - {{ printf "/var/log/condor-ce/%s-*" .Values.Topology.Resource | quote }}
+        {{- with $otel.ExcludePaths }}
+        exclude:
+        {{- range . }}
+          - {{ . | quote }}
+        {{- end }}
         {{- end }}
         start_at: end
         storage: file_storage
         include_file_name: true
         include_file_path: true
+      {{- if $startupLog }}
+      # The CE container's own output, written to a file named for this pod.
+      # Read from its first line: the file is new with each pod, and
+      # file_storage keeps the offset if only this sidecar restarts.
+      file_log/startup:
+        include:
+          - {{ printf "%s/${env:POD_NAME}.log" $otel.StartupLogDir | quote }}
+        start_at: beginning
+        storage: file_storage
+        include_file_name: true
+        include_file_path: true
+      {{- end }}
       {{- if $otel.MetricsTargets }}
       prometheus:
         config:
@@ -79,22 +100,22 @@ data:
         timeout: 5s
 
     exporters:
-      otlphttp:
+      otlp_http:
         endpoint: {{ $otel.Endpoint | quote }}
         auth:
-          authenticator: basicauth/gateway
+          authenticator: basic_auth/gateway
 
     service:
-      extensions: [basicauth/gateway, file_storage]
+      extensions: [basic_auth/gateway, file_storage]
       pipelines:
         logs:
-          receivers: [filelog]
+          receivers: [file_log{{ if $startupLog }}, file_log/startup{{ end }}]
           processors: [memory_limiter, resource, transform/severity, batch]
-          exporters: [otlphttp]
+          exporters: [otlp_http]
         {{- if $otel.MetricsTargets }}
         metrics:
           receivers: [prometheus]
           processors: [memory_limiter, resource, batch]
-          exporters: [otlphttp]
+          exporters: [otlp_http]
         {{- end }}
 {{- end }}
