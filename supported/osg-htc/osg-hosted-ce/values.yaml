@@ -290,6 +290,68 @@ AlloySidecar:
       cpu: 200m
       memory: 256Mi
 
+# Optional OpenTelemetry Collector sidecar that ships CE logs (and,
+# optionally, scraped Prometheus metrics) as OTLP to the OSG gateway, which
+# stores them in ClickHouse.  It replaces AlloySidecar; the two can run side
+# by side during the move.  Disabled by default.  Like AlloySidecar it needs
+# Persistence.LogVolume so it can tail the CE's files.
+OTelCollectorSidecar:
+  Enabled: false
+  # opentelemetry-collector-contrib image; keep in step with the gateway.
+  Image: docker.io/otel/opentelemetry-collector-contrib:0.166.0
+  # Gateway base URL; the exporter appends /v1/logs and /v1/metrics.
+  Endpoint: "https://otlp-osg.nrp-nautilus.io"
+  # Basic-auth username; must be in the gateway's htpasswd.
+  Username: hosted-ce
+  # Name of a Secret in the release namespace containing a 'password' key.
+  # Required when Enabled.
+  PasswordSecret: null
+  # OTel service.name for everything this sidecar sends.  service.instance.id
+  # is set to .Values.Instance and osg.resource to .Values.Topology.Resource.
+  ServiceName: hosted-ce
+  # Extra resource attributes added to every log and metric.
+  ExtraAttributes:
+    k8s.cluster.name: tiger
+  # Log files to tail; same defaults and reasoning as AlloySidecar.ScrapePaths.
+  ScrapePaths:
+    - /var/log/condor-ce/*Log
+    - /var/log/condor-ce/**/*.log
+  # Severity: every line gets DefaultLevel, then the LAST rule whose 'match'
+  # regex (RE2) hits the line wins, so rules run least to most severe.  Sets
+  # the OTel SeverityText; 'number' is the OTel SeverityNumber (9 info,
+  # 13 warn, 17 error).  Same classification as AlloySidecar.LevelRules.
+  DefaultLevel:
+    level: info
+    number: 9
+  LevelRules:
+    - level: success
+      number: 9
+      match: "(?i)success"
+    - level: audit
+      number: 9
+      match: "D_AUDIT"
+    - level: warning
+      number: 13
+      match: "(?i)warn"
+    - level: error
+      number: 17
+      match: "D_ERROR|(?i)error"
+  # Prometheus endpoints to scrape, as host:port (path /metrics).  Empty
+  # means no metrics pipeline.
+  MetricsTargets: []
+  MetricsScrapeInterval: 60s
+  # HTCondor writes its logs as the condor user; run as root so the sidecar
+  # can read them whatever their modes.
+  SecurityContext:
+    runAsUser: 0
+  # CPU/memory requests and limits for the sidecar.
+  Resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+    limits:
+      cpu: 200m
+      memory: 256Mi
 
 # Enable the MetricsD
 MetricD:
