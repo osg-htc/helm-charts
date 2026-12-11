@@ -13,5 +13,15 @@ spec:
   - ports:
     - protocol: TCP
       port: 9619
+{{ if .Values.MetricD.Enabled }}
+  # Allow cluster internal ingress to the metricd prometheus metrics
+  - ports:
+    - protocol: TCP
+      port: {{ .Values.MetricD.Port }}
+    from:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: monitoring
+{{ end }}
   egress:
   - {}
