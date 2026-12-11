@@ -1,0 +1,100 @@
+{{- if .Values.OTelCollectorSidecar.Enabled }}
+{{- $otel := .Values.OTelCollectorSidecar }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: osg-hosted-ce-{{ .Values.Instance }}-otel-collector-config
+  labels:
+    app: {{ template "osg-hosted-ce.name" . }}
+    instance: {{ .Values.Instance }}
+    release: {{ .Release.Name }}
+    app.kubernetes.io/part-of: {{ .Chart.Name }}
+    app.kubernetes.io/instance: {{ .Release.Name }}
+data:
+  config.yaml: |
+    extensions:
+      basicauth/gateway:
+        client_auth:
+          username: {{ $otel.Username | quote }}
+          password: ${env:OTLP_PASSWORD}
+      # Remembers how far each file has been read, so a sidecar restart
+      # neither skips nor resends lines.
+      file_storage:
+        directory: /var/lib/otelcol/file_storage
+        create_directory: true
+
+    receivers:
+      filelog:
+        include:
+        {{- range $otel.ScrapePaths }}
+          - {{ . | quote }}
+        {{- end }}
+        start_at: end
+        storage: file_storage
+        include_file_name: true
+        include_file_path: true
+      {{- if $otel.MetricsTargets }}
+      prometheus:
+        config:
+          scrape_configs:
+            - job_name: {{ $otel.ServiceName | quote }}
+              scrape_interval: {{ $otel.MetricsScrapeInterval }}
+              static_configs:
+                - targets:
+                  {{- range $otel.MetricsTargets }}
+                    - {{ . | quote }}
+                  {{- end }}
+      {{- end }}
+
+    processors:
+      memory_limiter:
+        check_interval: 1s
+        limit_percentage: 80
+        spike_limit_percentage: 25
+      resource:
+        attributes:
+          - {key: service.name, value: {{ $otel.ServiceName | quote }}, action: upsert}
+          - {key: service.instance.id, value: {{ .Values.Instance | quote }}, action: upsert}
+          - {key: osg.resource, value: {{ .Values.Topology.Resource | quote }}, action: upsert}
+          - {key: k8s.namespace.name, value: "${env:POD_NAMESPACE}", action: upsert}
+          - {key: k8s.pod.name, value: "${env:POD_NAME}", action: upsert}
+          - {key: k8s.node.name, value: "${env:NODE_NAME}", action: upsert}
+        {{- range $key, $value := $otel.ExtraAttributes }}
+          - {key: {{ $key | quote }}, value: {{ $value | quote }}, action: upsert}
+        {{- end }}
+      # HTCondor writes no level field, so classify severity from the line:
+      # the default first, then each rule in order, last match winning.
+      transform/severity:
+        error_mode: ignore
+        log_statements:
+          - context: log
+            statements:
+              - set(severity_text, {{ $otel.DefaultLevel.level | quote }})
+              - set(severity_number, {{ $otel.DefaultLevel.number }})
+            {{- range $otel.LevelRules }}
+              - set(severity_text, {{ .level | quote }}) where IsMatch(body, {{ .match | quote }})
+              - set(severity_number, {{ .number }}) where IsMatch(body, {{ .match | quote }})
+            {{- end }}
+      batch:
+        timeout: 5s
+
+    exporters:
+      otlphttp:
+        endpoint: {{ $otel.Endpoint | quote }}
+        auth:
+          authenticator: basicauth/gateway
+
+    service:
+      extensions: [basicauth/gateway, file_storage]
+      pipelines:
+        logs:
+          receivers: [filelog]
+          processors: [memory_limiter, resource, transform/severity, batch]
+          exporters: [otlphttp]
+        {{- if $otel.MetricsTargets }}
+        metrics:
+          receivers: [prometheus]
+          processors: [memory_limiter, resource, batch]
+          exporters: [otlphttp]
+        {{- end }}
+{{- end }}
