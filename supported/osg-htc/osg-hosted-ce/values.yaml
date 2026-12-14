@@ -312,10 +312,42 @@ OTelCollectorSidecar:
   # Extra resource attributes added to every log and metric.
   ExtraAttributes:
     k8s.cluster.name: tiger
-  # Log files to tail; same defaults and reasoning as AlloySidecar.ScrapePaths.
+  # Log files to tail.  These assume Persistence.LogVolume, which the
+  # sidecar mounts at /var/log/condor-ce.  Each location is listed on its
+  # own rather than through a recursive '**' glob:
+  #   *Log                 SchedLog, MasterLog, CollectorLog, JobRouterLog,
+  #                        SharedPortLog, ProcLog, ToolLog, AuditLog,
+  #                        AuditPayloadLog (and CEViewLog when enabled)
+  #   GridmanagerLog.*     one per mapped user, e.g. GridmanagerLog.osg01:
+  #                        job submission to the remote cluster over SSH
+  #   *.log                KernelTuning.log
+  #   gratia/*.log         today's gratia accounting probe log
+  #   user/*Log.*          C GAHP logs, one per user
+  #   fetch-crl            CRL updates
+  # The worker-node client update log, named <Topology.Resource>-<user>,
+  # is added by the template.
   ScrapePaths:
     - /var/log/condor-ce/*Log
-    - /var/log/condor-ce/**/*.log
+    - /var/log/condor-ce/GridmanagerLog.*
+    - /var/log/condor-ce/*.log
+    - /var/log/condor-ce/gratia/*.log
+    - /var/log/condor-ce/user/*Log.*
+    - /var/log/condor-ce/fetch-crl
+  # Files matched above but not to be tailed: HTCondor's rotated copies
+  # (SchedLog.old, GridmanagerLog.osg01.old) are lines already read.
+  ExcludePaths:
+    - /var/log/condor-ce/*.old
+  # Copy the CE container's own output (the image's startup trace, then
+  # supervisord's) into StartupLogDir/<pod name>.log, and ship that file
+  # from its first line.  kubectl logs is unchanged.  This replaces the
+  # container's command with
+  #   bash -c 'exec > >(tee ...) 2>&1; exec StartupCommand'
+  # so StartupCommand must stay the image's own entrypoint.  Files older
+  # than StartupLogRetentionDays are deleted when the CE starts.
+  CaptureStartupLog: true
+  StartupCommand: /usr/local/sbin/supervisord_startup.sh
+  StartupLogDir: /var/log/condor-ce/startup
+  StartupLogRetentionDays: 30
   # Severity: every line gets DefaultLevel, then the LAST rule whose 'match'
   # regex (RE2) hits the line wins, so rules run least to most severe.  Sets
   # the OTel SeverityText; 'number' is the OTel SeverityNumber (9 info,
