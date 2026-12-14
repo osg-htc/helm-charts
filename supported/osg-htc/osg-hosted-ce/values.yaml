@@ -351,9 +351,9 @@ OTelCollectorSidecar:
   # Copy the CE container's own output (the image's startup trace, then
   # supervisord's) into StartupLogDir/<pod name>.log, and ship that file
   # from its first line.  kubectl logs is unchanged.  This replaces the
-  # container's command with
-  #   bash -c 'exec > >(tee ...) 2>&1; exec StartupCommand'
-  # so StartupCommand must stay the image's own entrypoint.  Files older
+  # container's command with a bash wrapper that tees its output and runs
+  # StartupCommand as a child, so StartupCommand must stay the image's own
+  # entrypoint.  Files older
   # than StartupLogRetentionDays are deleted when the CE starts.
   CaptureStartupLog: true
   StartupCommand: /usr/local/sbin/supervisord_startup.sh
