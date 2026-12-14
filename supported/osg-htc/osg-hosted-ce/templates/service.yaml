@@ -47,7 +47,7 @@ spec:
   type: ClusterIP
   ports:
   - name: metricd
-    port: {{ .Values.MetricD.Port }}
+    port: {{ .Values.MetricD.Port | default "8080" }}
     targetPort: metricd
     protocol: TCP
   selector:
