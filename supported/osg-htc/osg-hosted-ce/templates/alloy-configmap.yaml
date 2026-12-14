@@ -55,8 +55,7 @@ data:
       // the ~99% of lines that contain no severity word.
       //
       // Each block below overwrites 'level' when its selector matches, so the
-      // LAST matching block wins.  Order is therefore least to most severe:
-      // a line tagged (D_AUDIT) that also says "error" is classified error.
+      // LAST matching block wins; see LevelRules in values.yaml for the order.
       // The default above guarantees every line carries a level.
       {{- range .Values.AlloySidecar.LevelRules }}
       stage.match {

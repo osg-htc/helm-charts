@@ -254,22 +254,33 @@ AlloySidecar:
   # no line is ever left without a 'level'.
   DefaultLevel: info
   # Severity classification rules, applied in order against the log line.
-  # The LAST rule whose 'match' regex hits wins, so these run least to most
-  # severe.  'match' is a LogQL line-filter regex; avoid characters that would
-  # need escaping through both Alloy and LogQL quoting.
+  # The LAST rule whose 'match' regex hits wins, so a later rule overrides an
+  # earlier one.  'match' is a LogQL line-filter regex; avoid characters that
+  # would need escaping through both Alloy and LogQL quoting.
   #
   # HTCondor tags lines (D_ERROR), (D_ALWAYS:2), (D_AUDIT) and so on, and the
   # gratia accounting logs carry no tag, which is why these match on the tag
   # name rather than on a level field that does not exist.
+  #
+  # error:  the (D_ERROR) category tag, or the word "error" not preceded by a
+  #         letter or underscore, so D_ERROR in "Daemon Log is logging:
+  #         D_ALWAYS:2 D_ERROR" does not count.
+  # info:   lines that say "error" but report none: a GAHP result of
+  #         'No Error', and an empty "Error[0.0] = ''" in transfer summaries.
+  # audit:  last, so an audit record of a hold reason stays audit; the
+  #         failure itself is logged as an error by the daemon that hit it.
+  # No backslashes: '[(]' stands for a literal '('.
   LevelRules:
     - level: success
       match: "(?i)success"
-    - level: audit
-      match: "D_AUDIT"
     - level: warning
       match: "(?i)warn"
     - level: error
-      match: "D_ERROR|(?i)error"
+      match: "[(|]D_ERROR[)|:]|(?i)(^|[^_a-z])error"
+    - level: info
+      match: "(?i)'no error'|Error.[0-9.]+. = ''"
+    - level: audit
+      match: "[(]D_AUDIT[)]"
   # Log files for Alloy to tail.  The default assumes Persistence.LogVolume
   # is mounted at /var/log/condor-ce in the main container.
   #
@@ -349,9 +360,9 @@ OTelCollectorSidecar:
   StartupLogDir: /var/log/condor-ce/startup
   StartupLogRetentionDays: 30
   # Severity: every line gets DefaultLevel, then the LAST rule whose 'match'
-  # regex (RE2) hits the line wins, so rules run least to most severe.  Sets
-  # the OTel SeverityText; 'number' is the OTel SeverityNumber (9 info,
-  # 13 warn, 17 error).  Same classification as AlloySidecar.LevelRules.
+  # regex (RE2) hits the line wins.  Sets the OTel SeverityText; 'number' is
+  # the OTel SeverityNumber (9 info, 13 warn, 17 error).  Same classification
+  # as AlloySidecar.LevelRules, where the comments explain the order.
   DefaultLevel:
     level: info
     number: 9
@@ -359,15 +370,18 @@ OTelCollectorSidecar:
     - level: success
       number: 9
       match: "(?i)success"
-    - level: audit
-      number: 9
-      match: "D_AUDIT"
     - level: warning
       number: 13
       match: "(?i)warn"
     - level: error
       number: 17
-      match: "D_ERROR|(?i)error"
+      match: "[(|]D_ERROR[)|:]|(?i)(^|[^_a-z])error"
+    - level: info
+      number: 9
+      match: "(?i)'no error'|Error.[0-9.]+. = ''"
+    - level: audit
+      number: 9
+      match: "[(]D_AUDIT[)]"
   # Prometheus endpoints to scrape, as host:port (path /metrics).  Empty
   # means no metrics pipeline.
   MetricsTargets: []
