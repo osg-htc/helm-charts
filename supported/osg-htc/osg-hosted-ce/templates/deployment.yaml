@@ -269,7 +269,7 @@ spec:
           protocol: TCP
         {{ if .Values.MetricD.Enabled }}
         - name: metricd
-          containerPort: {{ .Values.MetricD.Port }}
+          containerPort: {{ .Values.MetricD.Port | default "8080" }}
           protocol: TCP
         {{ end }}
         env:

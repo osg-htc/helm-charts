@@ -1,5 +1,10 @@
 {{- if .Values.OTelCollectorSidecar.Enabled }}
 {{- $otel := .Values.OTelCollectorSidecar }}
+{{- /* Scrape MetricD in the same pod, besides any MetricsTargets. */}}
+{{- $metricsTargets := $otel.MetricsTargets | default list }}
+{{- if .Values.MetricD.Enabled }}
+{{- $metricsTargets = append $metricsTargets (printf "localhost:%v" (.Values.MetricD.Port | default "8080")) }}
+{{- end }}
 {{- $startupLog := and $otel.CaptureStartupLog .Values.Persistence.LogVolume }}
 apiVersion: v1
 kind: ConfigMap
@@ -54,7 +59,7 @@ data:
         include_file_name: true
         include_file_path: true
       {{- end }}
-      {{- if $otel.MetricsTargets }}
+      {{- if $metricsTargets }}
       prometheus:
         config:
           scrape_configs:
@@ -62,7 +67,7 @@ data:
               scrape_interval: {{ $otel.MetricsScrapeInterval }}
               static_configs:
                 - targets:
-                  {{- range $otel.MetricsTargets }}
+                  {{- range $metricsTargets }}
                     - {{ . | quote }}
                   {{- end }}
       {{- end }}
@@ -112,7 +117,7 @@ data:
           receivers: [file_log{{ if $startupLog }}, file_log/startup{{ end }}]
           processors: [memory_limiter, resource, transform/severity, batch]
           exporters: [otlp_http]
-        {{- if $otel.MetricsTargets }}
+        {{- if $metricsTargets }}
         metrics:
           receivers: [prometheus]
           processors: [memory_limiter, resource, batch]
