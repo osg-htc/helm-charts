@@ -1,0 +1,25 @@
+{{ if and .Values.MetricD.Enabled .Values.MetricD.ServiceMonitor.Enabled }}
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: {{ template "osg-hosted-ce.fullname" . }}-servicemonitor
+  labels:
+    app: {{ template "osg-hosted-ce.name" . }}
+    release: {{ .Release.Name }}
+    instance: {{ .Values.Instance }}
+    app.kubernetes.io/part-of: {{ .Chart.Name }}
+    app.kubernetes.io/instance: {{ .Release.Name }}
+spec:
+  namespaceSelector:
+    matchNames:
+      - {{ .Release.Namespace }}
+  selector:
+    matchLabels:
+      app: {{ template "osg-hosted-ce.name" . }}
+      role: metricd
+  endpoints:
+    - port: metricd
+      path: /metrics
+      interval: 30s
+      honorLabels: true
+{{ end }}

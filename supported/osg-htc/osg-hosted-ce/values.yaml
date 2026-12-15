@@ -382,8 +382,9 @@ OTelCollectorSidecar:
     - level: audit
       number: 9
       match: "[(]D_AUDIT[)]"
-  # Prometheus endpoints to scrape, as host:port (path /metrics).  Empty
-  # means no metrics pipeline.
+  # Prometheus endpoints to scrape, as host:port (path /metrics).  When
+  # MetricD.Enabled, localhost:<MetricD.Port> is scraped as well.  No
+  # targets means no metrics pipeline.
   MetricsTargets: []
   MetricsScrapeInterval: 60s
   # HTCondor writes its logs as the condor user; run as root so the sidecar
@@ -398,6 +399,23 @@ OTelCollectorSidecar:
     limits:
       cpu: 200m
       memory: 256Mi
+
+# Enable the MetricsD
+MetricD:
+  Enabled: false
+
+  Port: "8080" # Port on which to expose Prometheus metrics
+  # Add a Prometheus ServiceMonitor for the MetricsD.  With
+  # OTelCollectorSidecar.Enabled the sidecar already ships these metrics,
+  # so leave this off there to avoid collecting them twice.
+  ServiceMonitor:
+    Enabled: false
+
+  # MetricD config-literal to supply to the CE
+  Metrics: ""
+
+  # ConfigMap containing MetricD config
+  MetricsConfig: null
 
 # FOR DEVELOPMENT PURPOSES ONLY!
 # Setting 'Enabled: true' below does the following:
