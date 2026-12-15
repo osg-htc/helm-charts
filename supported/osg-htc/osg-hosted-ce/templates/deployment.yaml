@@ -253,6 +253,11 @@ spec:
         {{- if and .Values.OTelCollectorSidecar.Enabled .Values.OTelCollectorSidecar.CaptureStartupLog .Values.Persistence.LogVolume }}
         # Copy this container's output to a file for the OTel sidecar to ship,
         # then start the image's own entrypoint.  Output still goes to stdout.
+        # The entrypoint runs as a child rather than through exec: when PID 1
+        # exits, the kernel kills tee at once, which lost the last lines of a
+        # crashing startup (its error) about one time in four.  So bash stays
+        # PID 1, passes SIGTERM and SIGINT on, lets tee finish, and exits with
+        # the entrypoint's status.
         command:
           - /bin/bash
           - -c
@@ -261,7 +266,17 @@ spec:
             mkdir -p "$dir"
             find "$dir" -maxdepth 1 -name '*.log' ! -name "$HOSTED_CE_POD_NAME.log" -mtime +{{ int .Values.OTelCollectorSidecar.StartupLogRetentionDays }} -delete 2>/dev/null
             exec > >(tee --output-error=warn -a "$dir/$HOSTED_CE_POD_NAME.log") 2>&1
-            exec {{ .Values.OTelCollectorSidecar.StartupCommand }}
+            tee_pid=$!
+            {{ .Values.OTelCollectorSidecar.StartupCommand }} &
+            child=$!
+            trap 'kill -TERM "$child" 2>/dev/null' TERM INT
+            while :; do
+              wait "$child"; rc=$?
+              kill -0 "$child" 2>/dev/null || break
+            done
+            exec >&- 2>&-
+            wait "$tee_pid"
+            exit "$rc"
         {{- end }}
         ports:
         - name: htcondor-ce
